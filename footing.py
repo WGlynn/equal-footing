@@ -115,12 +115,16 @@ def necessary(repo, lines, say=print):
         with tarfile.open(fileobj=BytesIO(tar)) as t:
             t.extractall(tmp, filter="data")
 
+        errors = []
+
         def builds():
             r = run(["cargo", "check", "--workspace", "--offline", "--quiet"], tmp)
+            errors[:] = r.stderr.strip().splitlines()[-12:]
             return True if r.returncode == 0 else False if "could not compile" in r.stderr else None
 
         if builds() is not True:
-            raise ValueError("the untouched copy does not build, so removals would prove nothing")
+            raise ValueError("the untouched copy does not build, so removals would prove nothing. Cargo said:\n"
+                             + "\n".join(errors))
         found = defaultdict(list)
         for path, key, package in lines:
             m = Path(tmp, path)

@@ -457,6 +457,9 @@ elsewhere = { path = "vendor/elsewhere" }
             self.assertEqual(needed, {"plain": True, "long": True, "renamed": True, "table": True, "here": True,
                                       "unused": False})
             line_since, locked_since = a.git_history(tmp)
+            with mock.patch.object(a, "run", return_value=mock.Mock(returncode=101, stderr="needs rustc 9.9")):
+                with self.assertRaisesRegex(ValueError, "needs rustc 9.9"):
+                    a.necessary(tmp, lines)
             self.assertEqual({p: line_since[p] // a.DAY for p in needed}, dict.fromkeys(needed, 100))
             out, kept = a.anchor_pays(
                 {"budget": 100_000, "mine": [], "edges": edges, "owner": owner, "needed": needed, "owner_since": {},
