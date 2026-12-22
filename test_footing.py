@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -159,6 +160,13 @@ class Reading(unittest.TestCase):
             self.assertEqual(a.without(rest + table, "hex"), rest)
         self.assertEqual(a.without("[target.'cfg(unix)'.dependencies]\nhex = '1'\n", "hex"), "[target.'cfg(unix)'.dependencies]\n")
         self.assertIsNone(a.without(rest, "hex"))
+
+    def test_an_optional_entry_is_taken_out_of_the_features_too(self):
+        text = '[features]\ndefault = ["hex", "x"]\nx = [\n  "dep:hex",\n  "hex/std", "hex?/std", "hex-lit"\n]\n[dependencies]\n'
+        got = tomllib.loads(a.without(text + 'hex = { version = "1", optional = true }\n', "hex"))
+        self.assertEqual(got, {"features": {"default": ["x"], "x": ["hex-lit"]}, "dependencies": {}})
+        same = '[features]\ndefault = ["hex"]\nhex = ["dep:hex", "hex/std", "y"]\ny = []\n[dependencies]\nhex = "1"\n'
+        self.assertEqual(tomllib.loads(a.without(same, "hex"))["features"], {"default": ["hex"], "hex": ["y"], "y": []})
 
     def test_leaving_and_coming_back_starts_over(self):
         self.assertEqual(a.kept_since([(1, {"a", "b"}), (2, {"a"}), (3, {"a", "b"})]), {"a": 1, "b": 3})
@@ -398,7 +406,7 @@ class RealProject(unittest.TestCase):
     """A small project that writes its dependencies in the forms people really use. Local crates, so no network."""
 
     def test_from_source_to_payout(self):
-        crates = ["plain", "table", "long", "renamed", "here", "elsewhere", "unused", "deep"]
+        crates = ["plain", "table", "long", "renamed", "here", "elsewhere", "unused", "deep", "maybe"]
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             def put(path, text):
                 Path(tmp, path).parent.mkdir(parents=True, exist_ok=True)
@@ -419,6 +427,9 @@ version = "1.0.0"
 edition = "2021"
 [workspace]
 exclude = ["vendor"]
+[features]
+default = ["extras"]
+extras = ["dep:maybe"]
 [dependencies]
 plain = { path = "vendor/plain" }
 long = { path = "vendor/long", features = [
@@ -426,6 +437,7 @@ long = { path = "vendor/long", features = [
 ] }
 alias = { package = "renamed", path = "vendor/renamed" }
 unused = { path = "vendor/unused" }
+maybe = { path = "vendor/maybe", optional = true }
 [dependencies.table]
 path = "vendor/table"
 [target.'cfg(any(unix, windows))'.dependencies]
@@ -434,7 +446,8 @@ here = { path = "vendor/here" }
 elsewhere = { path = "vendor/elsewhere" }
 """
             put("Cargo.toml", manifest)
-            put("src/lib.rs", "pub fn g() { plain::f(); long::f(); alias::f(); table::f(); here::f(); }\n")
+            put("src/lib.rs", "pub fn g() { plain::f(); long::f(); alias::f(); table::f(); here::f(); }\n"
+                "#[cfg(feature = \"extras\")]\npub fn h() { maybe::f(); }\n")
             put(".gitignore", "target\n")
             do("cargo", "generate-lockfile", "--offline")
             do("git", "init", "-q")
@@ -455,16 +468,16 @@ elsewhere = { path = "vendor/elsewhere" }
             self.assertIn(("Cargo.toml", "alias", "renamed"), lines)
             needed = a.necessary(tmp, lines, say=lambda *x, **k: None)
             self.assertEqual(needed, {"plain": True, "long": True, "renamed": True, "table": True, "here": True,
-                                      "unused": False})
+                                      "maybe": True, "unused": False})
             line_since, locked_since = a.git_history(tmp)
             with mock.patch.object(a, "run", return_value=mock.Mock(returncode=101, stderr="needs rustc 9.9")):
                 with self.assertRaisesRegex(ValueError, "needs rustc 9.9"):
                     a.necessary(tmp, lines)
             self.assertEqual({p: line_since[p] // a.DAY for p in needed}, dict.fromkeys(needed, 100))
             out, kept = a.anchor_pays(
-                {"budget": 100_000, "mine": [], "edges": edges, "owner": owner, "needed": needed, "owner_since": {},
+                {"budget": 120_000, "mine": [], "edges": edges, "owner": owner, "needed": needed, "owner_since": {},
                  "line_since": line_since, "locked_since": locked_since}, 1000 * a.DAY, 180)
-            self.assertEqual((out, kept), ({"plain-owner": 10000, "deep-owner": 10000, "long-owner": 20000,
+            self.assertEqual((out, kept), ({"plain-owner": 10000, "deep-owner": 10000, "long-owner": 20000, "maybe-owner": 20000,
                                             "renamed-owner": 20000, "table-owner": 20000, "here-owner": 20000}, 0))
 
 

@@ -78,6 +78,18 @@ def cargo_graph(repo):
 DEPS = re.compile(r"""^\[(?:target\..+\.)?dependencies(?:\.["']?([\w-]+)["']?)?\]\s*(?:#.*)?$""")
 
 
+def unmentioned(text, key):
+    """The manifest with `key` taken out of every list in [features], where an optional dependency is switched on."""
+    m = re.search(r"^\[features\][^\n]*\n(.*?)(?=^\s*\[|\Z)", text, re.M | re.S)
+    if not m:
+        return text
+    k = re.escape(key)
+    # A feature that has the same name is not the dependency, so then only `dep:key` and `key/...` go.
+    same_name = re.search(rf"""^\s*["']?{k}["']?\s*=""", m.group(1), re.M)
+    name = rf"dep:{k}|{k}\??/[^\"']*" + ("" if same_name else f"|{k}")
+    return text[: m.start(1)] + re.sub(rf"""(["'])(?:{name})\1\s*,?""", "", m.group(1)) + text[m.end(1):]
+
+
 def without(text, key):
     """The manifest with every [dependencies] entry called `key` taken out, or None if there is none.
 
@@ -105,7 +117,7 @@ def without(text, key):
         if not skipping:
             out.append(row)
         i += 1
-    return "".join(out) if cut else None
+    return unmentioned("".join(out), key) if cut else None
 
 
 def necessary(repo, lines, say=print):
