@@ -12,6 +12,10 @@ The market is working. The question is who it works for.
 Equal Footing works out who your project really rests on and what a fair share for each of them would be, all the way
 down.
 
+This is for open source. Closed software can already charge, with paywalls and subscriptions. Open code has no gate, so the
+people who make it are paid only if someone chooses to. Everyone whose open code you rely on gets their share, whoever
+they are.
+
 ## Status
 
 Version 0. One project has been run through it: [Noesis](https://github.com/WGlynn/noesis), by the same people who
@@ -114,6 +118,7 @@ The root will differ each time, because it includes fresh random salt.
   shows it as not told. An anchor could also mark a share told or paid when it was not, so check the links.
 - **A GitHub account is the proof.** Whoever can write to an owner's `.github` repository can claim for them. An account
   made after the share was set aside is refused, but a name taken over before that is not noticed.
+- **Licenses are not checked.** The tool does not look at whether a package is really open source.
 - **Several accounts.** One person can hold several GitHub names, or run several anchors.
 - **Owners are taken from the repository link a package gives for itself.** It may name an organisation, not the person
   who does the work, or be wrong. Changing the links before
