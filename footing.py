@@ -84,15 +84,16 @@ DEPS = re.compile(r"""^\[(?:target\..+\.)?dependencies(?:\.["']?([\w-]+)["']?)?\
 
 
 def unmentioned(text, key):
-    """The manifest with `key` taken out of every list in [features], where an optional dependency is switched on."""
+    """The manifest with the dependency `key` taken out of [features]. Every feature stays on, or code that uses the
+    dependency would be left out of the build and it would look like nothing needs it."""
     m = re.search(r"^\[features\][^\n]*\n(.*?)(?=^\s*\[|\Z)", text, re.M | re.S)
     if not m:
         return text
-    k = re.escape(key)
-    # A feature that has the same name is not the dependency, so then only `dep:key` and `key/...` go.
-    same_name = re.search(rf"""^\s*["']?{k}["']?\s*=""", m.group(1), re.M)
-    name = rf"dep:{k}|{k}\??/[^\"']*" + ("" if same_name else f"|{k}")
-    return text[: m.start(1)] + re.sub(rf"""(["'])(?:{name})\1\s*,?""", "", m.group(1)) + text[m.end(1):]
+    k, body = re.escape(key), m.group(1)
+    # An optional dependency is also a feature of that name, unless there is a real one or `dep:` is used.
+    if not re.search(rf"""^\s*["']?{k}["']?\s*=|["']dep:{k}["']""", body, re.M):
+        body = f"{key} = []\n" + re.sub(rf"""(["']){k}/[^"']*\1""", f'"{key}"', body)
+    return text[: m.start(1)] + re.sub(rf"""(["'])(?:dep:{k}|{k}\??/[^"']*)\1\s*,?""", "", body) + text[m.end(1):]
 
 
 def without(text, key):

@@ -18,8 +18,9 @@ they are.
 
 ## Status
 
-Version 0. One project has been run through it: [Noesis](https://github.com/WGlynn/noesis), by the same people who
-wrote this. **No money has been paid.** The tool does the arithmetic and never moves money. It reads Rust projects only.
+Version 0. One project is an anchor: [Noesis](https://github.com/WGlynn/noesis), by the same people who
+wrote this. It also finished trial runs on three other Rust tools, on Windows only; their authors were not involved.
+**No money has been paid.** The tool does the arithmetic and never moves money. It reads Rust projects only.
 
 ## The idea
 
