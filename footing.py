@@ -27,6 +27,7 @@ from io import BytesIO
 from pathlib import Path
 
 from core import APP, cents, check, dollars, fair, github_repo, leaf, path_for, to_cents, tree
+from ledger import deadline, mark, record, released, share_out, state
 
 DAY = 86400
 KEPT = "(kept)"
@@ -243,12 +244,12 @@ def combine(anchors, now, full_after):
     return dict(total), kept
 
 
-def payout(name, commit, pay, kept):
+def payout(name, commit, pay, kept, on=None, rolled=0):
     """The rows in random order, so a proof's neighbour cannot be guessed from the alphabet, and the root over them."""
     rows = [[o, c, secrets.token_hex(16)] for o, c in {**pay, KEPT: kept}.items()]
     random.SystemRandom().shuffle(rows)
     root, total = tree([(leaf(*x), x[1]) for x in rows])[-1][0]
-    return {"anchor": name, "commit": commit, "root": root, "total": total, "rows": rows}
+    return {"anchor": name, "commit": commit, "on": on, "rolled": rolled, "root": root, "total": total, "rows": rows}
 
 
 def proof(out, owner):
@@ -261,6 +262,20 @@ def proof(out, owner):
 
 
 # ============ Commands ============
+
+def rows_of(name):
+    if not re.fullmatch(r"[\w-]+", name):
+        raise ValueError("an anchor has a bad name")
+    path = Path(f"{name}.ledger.json")
+    return json.loads(path.read_text("utf-8")) if path.exists() else []
+
+
+def show(rows, on):
+    for x in sorted(rows, key=lambda x: (x["owner"], x["made"])):
+        s = state(x, on)
+        until = f", until {deadline(x['told']['on'])}" if s == "waiting" else ""
+        print(f"{dollars(x['cents']):>10}  {x['owner']}  {x['made']}  {s}{until}")
+
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -280,7 +295,31 @@ def main(argv=None):
     a = s.add_parser("check")
     a.add_argument("proof")
     a.add_argument("root")
+    a = s.add_parser("record", help="set the shares of a payout aside in NAME.ledger.json")
+    a.add_argument("payout")
+    a = s.add_parser("mark", help="note that an owner was told, was paid or declined")
+    a.add_argument("name")
+    a.add_argument("owner")
+    a.add_argument("what", choices=["told", "paid", "declined"])
+    a.add_argument("--where", required=True, help="a link others can check")
+    a.add_argument("--on", type=dt.date.fromisoformat, default=dt.date.today())
+    a = s.add_parser("ledger", help="show every share and its deadline")
+    a.add_argument("name")
+    a.add_argument("--on", type=dt.date.fromisoformat, default=dt.date.today())
     args = p.parse_args(argv)
+    if args.cmd in ("record", "mark", "ledger"):
+        if args.cmd == "record":
+            out = json.loads(Path(args.payout).read_text("utf-8"))
+            name, on = out["anchor"], dt.date.fromisoformat(out["on"])
+            rows = record(rows_of(name), out, KEPT)
+        else:
+            name, on, rows = args.name, args.on, rows_of(args.name)
+            if args.cmd == "mark":
+                rows = mark(rows, args.owner, args.what, args.where, on)
+        if args.cmd != "ledger":
+            Path(f"{name}.ledger.json").write_text(json.dumps(rows, indent=1), encoding="utf-8", newline="")
+        show(rows, on)
+        return 0
     if args.cmd == "proof":
         print(json.dumps(proof(json.loads(Path(args.payout).read_text("utf-8")), args.owner)))
         return 0
@@ -312,10 +351,20 @@ def main(argv=None):
             raise ValueError("--full-after must be at least 1 day")
         anchors = [json.loads(Path(f).read_text("utf-8")) for f in args.anchors]
         total, kept = combine(anchors, dt.datetime(*args.on.timetuple()[:3], tzinfo=dt.UTC).timestamp(), args.full_after)
+        rolled = {}
+        for x in anchors:
+            name = x["name"]
+            mine = {o: v[name] for o, v in total.items() if name in v}
+            rows = rows_of(name)
+            rolled[name] = released(rows, args.on) if mine else 0
+            for o, c in share_out(mine, rolled[name]).items():
+                total[o][name] = c
         for o in sorted(total, key=lambda o: (-sum(total[o].values()), o)):
             print(f"{dollars(sum(total[o].values())):>10}  {o}  from {len(total[o])} of {len(anchors)} anchors")
         for name, c in kept.items():
             print(f"{dollars(c):>10}  kept by {name}")
+            if rolled[name]:
+                print(f"{'':12}{name}: includes {dollars(rolled[name])} unclaimed or declined from earlier rounds")
         for x in anchors:
             for p, v in sorted(x["needed"].items()):
                 if v is None:
@@ -325,9 +374,8 @@ def main(argv=None):
         print(f"{dollars(sum(sum(v.values()) for v in total.values()) + sum(kept.values())):>10}  total")
         for x in anchors:
             name = x["name"]
-            if not re.fullmatch(r"[\w-]+", name):
-                raise ValueError("an anchor has a bad name")
-            out = payout(name, x.get("commit"), {o: v[name] for o, v in total.items() if name in v}, kept[name])
+            out = payout(name, x.get("commit"), {o: v[name] for o, v in total.items() if name in v}, kept[name],
+                         args.on.isoformat(), rolled[name])
             Path(f"{name}.payout.json").write_text(json.dumps(out, indent=1), encoding="utf-8", newline="")
             print(f"{name} publishes: total {dollars(out['total'])}, root {out['root']}")
     return 0

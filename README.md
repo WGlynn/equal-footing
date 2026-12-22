@@ -30,6 +30,10 @@ Every anchor follows the same rules:
 4. **The rest is split by Shapley value.** Each direct dependency counts the same to the app and works only if
    everything under it is there, so its worth is shared among all the owners it needs, weighted by rule 3.
 
+5. **Owners get a year to claim.** The year starts on the day they are told, not the day the money is set aside. After
+   that, unclaimed money goes to the owners in the anchor's next round, in proportion to their shares. It never goes back
+   to the anchor. The credit stays on record for good. A year is a choice, not a measured number.
+
 A bigger anchor adds more money and changes nothing else. Other anchors' payments stay the same to the cent.
 
 ## Use
@@ -52,6 +56,19 @@ The proof shows an owner that their amount was committed to under that root and 
 amounts and subtotals, without names. It does not show that the other amounts are real, that the rules were followed, or
 that money was sent. For that, publish the `.anchor.json` file too, and anyone can redo the sum.
 
+### Setting money aside
+
+    python footing.py record mine.payout.json
+    python footing.py mark mine some-owner told --where https://link-to-the-message
+    python footing.py mark mine some-owner paid --where https://link-to-the-receipt
+    python footing.py ledger mine
+
+`record` adds a round to `mine.ledger.json`. Publish that file, so everyone can see who has been told and when their year
+ends. `mark` also takes `declined`, which releases the money right away. Each share has its own year, so someone who
+claims late loses only the oldest ones. The next `pay` adds released money by itself.
+
+The ledger is a public promise. The anchor still holds the money, and nothing here can force it to pay.
+
 ## First run
 
 Noesis, with a pretend $1,000. All 13 direct dependencies were needed. As of 2026-12-21, $547.54 would go to 15 owners
@@ -70,6 +87,8 @@ The root will differ each time, because it includes fresh random salt.
 - **Patience.** A fake helper added inside a real dependency earns nothing at first and is paid in the end.
 - **Shape changes pay.** Splitting one library into two that are both needed doubles its slot. Copying dependencies into
   your own library, instead of depending on them, moves their share to you.
+- **An anchor can stay quiet.** Money nobody was told about never runs out, but nobody can claim it either. The ledger
+  shows it as not told. An anchor could also mark a share told or paid when it was not, so check the links.
 - **Several accounts.** One person can hold several GitHub names, or run several anchors.
 - **Owners are taken from the repository link a package gives for itself.** It may name an organisation, not the person
   who does the work, or be wrong. Changing the links before

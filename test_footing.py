@@ -1,5 +1,9 @@
+import contextlib
 import copy
+import datetime as dt
+import io
 import itertools
+import json
 import os
 import random
 import shutil
@@ -10,6 +14,7 @@ from pathlib import Path
 
 import core as f
 import footing as a
+import ledger
 from core import APP
 
 NOW = 1000 * a.DAY
@@ -236,6 +241,82 @@ class Money(unittest.TestCase):
             x = a.proof(out, o)
             self.assertEqual(x["cents"], c)
             self.assertTrue(f.check(x, out["root"], 1000))
+
+
+class Unclaimed(unittest.TestCase):
+    """One year from being told, then the money goes to the next round."""
+
+    def round(self, rows, pay, kept, on):
+        rolled = ledger.released(rows, dt.date.fromisoformat(on)) if pay else 0
+        out = a.payout("one", None, ledger.share_out(pay, rolled), kept, on, rolled)
+        return ledger.record(rows, out, a.KEPT), out
+
+    def states(self, rows, on):
+        return {(r["owner"], r["made"]): ledger.state(r, dt.date.fromisoformat(on)) for r in rows}
+
+    def mark(self, rows, owner, what, on):
+        return ledger.mark(rows, owner, what, "https://example.com/1", dt.date.fromisoformat(on))
+
+    def test_the_clock_starts_when_they_are_told(self):
+        rows, _ = self.round([], {"x": 100, "y": 100}, 0, "2027-01-01")
+        rows = self.mark(rows, "X", "told", "2028-02-29")
+        self.assertEqual(self.states(rows, "2029-02-28"), {("x", "2027-01-01"): "waiting", ("y", "2027-01-01"): "not told"})
+        self.assertEqual(self.states(rows, "2029-03-01")["x", "2027-01-01"], "released")
+        self.assertEqual(self.states(rows, "2099-01-01")["y", "2027-01-01"], "not told")
+
+    def test_telling_someone_twice_does_not_move_the_deadline(self):
+        rows, _ = self.round([], {"x": 100}, 0, "2027-01-01")
+        rows = self.mark(rows, "x", "told", "2027-01-02")
+        with self.assertRaises(ValueError):
+            self.mark(rows, "x", "told", "2027-12-01")
+
+    def test_released_money_goes_to_owners_once_and_never_to_the_anchor(self):
+        rows, _ = self.round([], {"x": 100, "y": 300}, 600, "2027-01-01")
+        rows = self.mark(self.mark(rows, "x", "told", "2027-01-02"), "y", "declined", "2027-01-02")
+        rows, out = self.round(rows, {"y": 100, "z": 300}, 600, "2028-01-02")
+        self.assertEqual({o: c for o, c, _ in out["rows"]}, {"y": 200, "z": 600, a.KEPT: 600})
+        self.assertEqual((out["rolled"], ledger.released(rows, dt.date(2028, 1, 3))), (400, 0))
+
+    def test_a_late_claimer_loses_only_the_old_share(self):
+        rows, _ = self.round([], {"x": 100}, 0, "2027-01-01")
+        rows = self.mark(rows, "x", "told", "2027-01-01")
+        rows, _ = self.round(rows, {"x": 100}, 0, "2027-07-01")
+        rows = self.mark(rows, "x", "told", "2027-07-01")
+        rows, _ = self.round(rows, {"y": 100}, 0, "2028-01-01")
+        rows = self.mark(rows, "x", "paid", "2028-01-02")
+        self.assertEqual(self.states(rows, "2030-01-01"), {
+            ("x", "2027-01-01"): "rolled", ("x", "2027-07-01"): "paid", ("y", "2028-01-01"): "not told"})
+
+    def test_released_money_waits_when_the_round_pays_nobody(self):
+        rows, _ = self.round([], {"x": 100}, 0, "2027-01-01")
+        rows = self.mark(rows, "x", "declined", "2027-01-01")
+        rows, _ = self.round(rows, {}, 1000, "2027-02-01")
+        self.assertEqual(ledger.released(rows, dt.date(2027, 2, 1)), 100)
+
+    def test_a_stale_or_repeated_payout_is_refused(self):
+        rows, first = self.round([], {"x": 100}, 0, "2027-01-01")
+        with self.assertRaises(ValueError):
+            ledger.record(rows, first, a.KEPT)
+        declined = self.mark(rows, "x", "declined", "2027-01-02")
+        _, out = self.round(declined, {"y": 100}, 0, "2027-02-01")
+        with self.assertRaises(ValueError):  # x was paid after the payout was worked out
+            ledger.record(self.mark(declined, "x", "paid", "2027-01-03"), out, a.KEPT)
+
+    def test_the_commands_from_payout_to_next_round(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), contextlib.redirect_stdout(io.StringIO()):
+            Path("one.anchor.json").write_text(json.dumps(anchor()), encoding="utf-8")
+            pay_on = lambda d: a.main(["pay", "one.anchor.json", "--on", d])
+            pay_on("2040-01-01")
+            a.main(["record", "one.payout.json"])
+            a.main(["mark", "one", "vol", "told", "--where", "https://example.com/1", "--on", "2040-01-01"])
+            pay_on("2040-12-31")
+            self.assertEqual(json.loads(Path("one.payout.json").read_text("utf-8"))["total"], 100_000)
+            pay_on("2041-01-01")
+            out = json.loads(Path("one.payout.json").read_text("utf-8"))
+            self.assertEqual((out["total"], out["rolled"]), (150_000, 50_000))
+            a.main(["record", "one.payout.json"])
+            a.main(["ledger", "one"])
+            self.assertEqual(len(json.loads(Path("one.ledger.json").read_text("utf-8"))), 6)
 
 
 @unittest.skipUnless(shutil.which("cargo") and shutil.which("git"), "needs cargo and git")
