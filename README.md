@@ -2,6 +2,8 @@
 
 **Pay what you're built on.**
 
+See it move: https://wglynn.github.io/equal-footing/
+
 Software is an upside-down pyramid, balanced on a few volunteers. We pay the people at the bottom.
 
 It grows like a network. Every project that joins pays the people it's built on.
