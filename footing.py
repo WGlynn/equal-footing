@@ -27,7 +27,8 @@ from io import BytesIO
 from pathlib import Path
 
 from core import APP, cents, check, dollars, fair, github_repo, leaf, path_for, to_cents, tree
-from ledger import deadline, mark, record, released, share_out, state
+from claim import look_up
+from ledger import claim, deadline, mark, record, released, share_out, state
 
 DAY = 86400
 KEPT = "(kept)"
@@ -274,7 +275,8 @@ def show(rows, on):
     for x in sorted(rows, key=lambda x: (x["owner"], x["made"])):
         s = state(x, on)
         until = f", until {deadline(x['told']['on'])}" if s == "waiting" else ""
-        print(f"{dollars(x['cents']):>10}  {x['owner']}  {x['made']}  {s}{until}")
+        to = f", pay to {x['claimed']['pay_to']}" if s == "claimed" else ""
+        print(f"{dollars(x['cents']):>10}  {x['owner']}  {x['made']}  {s}{until}{to}")
 
 
 def main(argv=None):
@@ -303,11 +305,15 @@ def main(argv=None):
     a.add_argument("what", choices=["told", "paid", "declined"])
     a.add_argument("--where", required=True, help="a link others can check")
     a.add_argument("--on", type=dt.date.fromisoformat, default=dt.date.today())
+    a = s.add_parser("claim", help="read where an owner wants to be paid, from their own GitHub account")
+    a.add_argument("name")
+    a.add_argument("owner")
+    a.set_defaults(on=dt.date.today())
     a = s.add_parser("ledger", help="show every share and its deadline")
     a.add_argument("name")
     a.add_argument("--on", type=dt.date.fromisoformat, default=dt.date.today())
     args = p.parse_args(argv)
-    if args.cmd in ("record", "mark", "ledger"):
+    if args.cmd in ("record", "mark", "claim", "ledger"):
         if args.cmd == "record":
             out = json.loads(Path(args.payout).read_text("utf-8"))
             name, on = out["anchor"], dt.date.fromisoformat(out["on"])
@@ -316,6 +322,8 @@ def main(argv=None):
             name, on, rows = args.name, args.on, rows_of(args.name)
             if args.cmd == "mark":
                 rows = mark(rows, args.owner, args.what, args.where, on)
+            elif args.cmd == "claim":
+                rows = claim(rows, args.owner, look_up(args.owner), on)
         if args.cmd != "ledger":
             Path(f"{name}.ledger.json").write_text(json.dumps(rows, indent=1), encoding="utf-8", newline="")
         show(rows, on)

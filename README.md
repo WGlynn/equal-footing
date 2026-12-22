@@ -60,6 +60,7 @@ that money was sent. For that, publish the `.anchor.json` file too, and anyone c
 
     python footing.py record mine.payout.json
     python footing.py mark mine some-owner told --where https://link-to-the-message
+    python footing.py claim mine some-owner
     python footing.py mark mine some-owner paid --where https://link-to-the-receipt
     python footing.py ledger mine
 
@@ -67,7 +68,21 @@ that money was sent. For that, publish the `.anchor.json` file too, and anyone c
 ends. `mark` also takes `declined`, which releases the money right away. Each share has its own year, so someone who
 claims late loses only the oldest ones. The next `pay` adds released money by itself.
 
+`claim` reads the owner's own GitHub account (see the next part) and writes down where they want to be paid, with a link
+to the exact version of the file. A claimed share no longer runs out.
+
 The ledger is a public promise. The anchor still holds the money, and nothing here can force it to pay.
+
+### If someone told you that you have a share
+
+You do not need to sign up or send anyone anything. In your GitHub account, make a public repository called `.github`
+and add a file called `equal-footing.txt` with one line:
+
+    pay-to: https://github.com/sponsors/your-name
+
+It can be any link or address. To turn the money down, write `decline` instead. Only people who can write to that
+repository can do this, which is the proof that it is you. One file works for every anchor. Anyone can read it, so do not
+put anything private in it. No anchor needs your password, a key, or a payment from you.
 
 ## First run
 
@@ -89,6 +104,8 @@ The root will differ each time, because it includes fresh random salt.
   your own library, instead of depending on them, moves their share to you.
 - **An anchor can stay quiet.** Money nobody was told about never runs out, but nobody can claim it either. The ledger
   shows it as not told. An anchor could also mark a share told or paid when it was not, so check the links.
+- **A GitHub account is the proof.** Whoever can write to an owner's `.github` repository can claim for them. An account
+  made after the share was set aside is refused, but a name taken over before that is not noticed.
 - **Several accounts.** One person can hold several GitHub names, or run several anchors.
 - **Owners are taken from the repository link a package gives for itself.** It may name an organisation, not the person
   who does the work, or be wrong. Changing the links before

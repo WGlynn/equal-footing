@@ -1,7 +1,8 @@
 """Money set aside for each owner, and what happened to it. Nothing here moves money.
 
 Once a year has passed since an owner was told, unclaimed money is released. So is money an owner declines. Released
-money goes to the owners in the next round, never back to the anchor. Money nobody was told about is never released."""
+money goes to the owners in the next round, never back to the anchor. Money nobody was told about is never released, and
+neither is money its owner has claimed."""
 import datetime as dt
 
 from core import to_cents
@@ -19,6 +20,8 @@ def deadline(told):
 def state(row, on):
     if row["paid"] or row["rolled"]:
         return "paid" if row["paid"] else "rolled"
+    if row["claimed"]:
+        return "claimed"
     if row["declined"] or (row["told"] and on >= deadline(row["told"]["on"])):
         return "released"
     return "waiting" if row["told"] else "not told"
@@ -48,12 +51,12 @@ def record(rows, payout, kept):
         for r in rows:
             if state(r, on) == "released":
                 r["rolled"] = payout["root"]
-    return rows + [{"owner": o, "cents": c, "made": payout["on"], "root": payout["root"], "told": None, "paid": None,
-                    "declined": None, "rolled": None} for o, c, _ in sorted(payout["rows"]) if o != kept]
+    return rows + [{"owner": o, "cents": c, "made": payout["on"], "root": payout["root"], "told": None, "claimed": None,
+                    "paid": None, "declined": None, "rolled": None} for o, c, _ in sorted(payout["rows"]) if o != kept]
 
 
-def mark(rows, owner, what, where, on):
-    """Note that an owner was told, was paid or declined, for every share of theirs that is still open."""
+def mark(rows, owner, what, where, on, **more):
+    """Note that an owner was told, claimed, was paid or declined, for every share of theirs that is still open."""
     if not where.strip():
         raise ValueError("say where this can be seen")
     rows, hit = [dict(r) for r in rows], False
@@ -64,9 +67,22 @@ def mark(rows, owner, what, where, on):
             raise ValueError("that is before the share was set aside")
         if what == "told" and r["told"]:
             continue  # telling someone again does not move their deadline
-        if what != "paid" and r["declined"]:
+        if what == "told" and (r["declined"] or r["claimed"]):
             continue
-        r[what], hit = {"on": on.isoformat(), "where": where}, True
+        if what in ("claimed", "declined"):  # the owner may change their mind until the money has moved
+            r["claimed"] = r["declined"] = None
+        r[what], hit = {"on": on.isoformat(), "where": where, **more}, True
     if not hit:
         raise ValueError(f"{owner} has no open share to mark as {what}")
     return rows
+
+
+def claim(rows, owner, found, on):
+    """Mark what the owner's own GitHub file says. `found` comes from claim.look_up."""
+    open_ = [r["made"] for r in rows if r["owner"].lower() == owner.lower() and state(r, on) not in ("paid", "rolled")]
+    if open_ and found["created"] > min(open_):
+        raise ValueError(f"this account was made on {found['created']}, after a share was set aside, so it may be "
+                         "someone who took over the name")
+    if found["pay_to"] is None:
+        return mark(rows, owner, "declined", found["where"], on)
+    return mark(rows, owner, "claimed", found["where"], on, pay_to=found["pay_to"])

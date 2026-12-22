@@ -1,6 +1,7 @@
 import contextlib
 import copy
 import datetime as dt
+import http.server
 import io
 import itertools
 import json
@@ -9,10 +10,13 @@ import random
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import core as f
+import claim
 import footing as a
 import ledger
 from core import APP
@@ -302,6 +306,23 @@ class Unclaimed(unittest.TestCase):
         with self.assertRaises(ValueError):  # x was paid after the payout was worked out
             ledger.record(self.mark(declined, "x", "paid", "2027-01-03"), out, a.KEPT)
 
+    def test_a_claim_stops_the_clock_and_a_change_of_mind_counts(self):
+        day = dt.date(2027, 6, 1)
+        rows, _ = self.round([], {"x": 100}, 0, "2027-01-01")
+        rows = self.mark(rows, "x", "told", "2027-01-01")
+        yes = {"pay_to": "addr", "where": "w", "created": "2020-01-01"}
+        claimed = ledger.claim(rows, "X", yes, day)
+        self.assertEqual(self.states(claimed, "2099-01-01"), {("x", "2027-01-01"): "claimed"})
+        self.assertEqual(claimed[0]["claimed"]["pay_to"], "addr")
+        no = ledger.claim(claimed, "x", {**yes, "pay_to": None}, day)
+        self.assertEqual(ledger.released(no, day), 100)
+        self.assertEqual(ledger.released(ledger.claim(no, "x", yes, day), day), 0)
+
+    def test_an_account_newer_than_the_share_cannot_claim_it(self):
+        rows, _ = self.round([], {"x": 100}, 0, "2027-01-01")
+        with self.assertRaises(ValueError):
+            ledger.claim(rows, "x", {"pay_to": "addr", "where": "w", "created": "2027-01-02"}, dt.date(2027, 6, 1))
+
     def test_the_commands_from_payout_to_next_round(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), contextlib.redirect_stdout(io.StringIO()):
             Path("one.anchor.json").write_text(json.dumps(anchor()), encoding="utf-8")
@@ -317,6 +338,59 @@ class Unclaimed(unittest.TestCase):
             a.main(["record", "one.payout.json"])
             a.main(["ledger", "one"])
             self.assertEqual(len(json.loads(Path("one.ledger.json").read_text("utf-8"))), 6)
+
+
+class Claiming(unittest.TestCase):
+    def github(self, login="Vol", text=b"pay-to: https://github.com/sponsors/vol\n", commits=b'[{"sha": "abc"}]'):
+        asked = []
+
+        def get(path, kind=None):
+            asked.append(path)
+            if path.startswith("/users/"):
+                return json.dumps({"login": login, "created_at": "2015-05-05T01:02:03Z"}).encode()
+            return commits if "/commits?" in path else text
+        return get, asked
+
+    def test_it_reads_the_exact_version_it_links_to(self):
+        get, asked = self.github()
+        self.assertEqual(claim.look_up("vol", get), {
+            "pay_to": "https://github.com/sponsors/vol", "created": "2015-05-05",
+            "where": "https://github.com/vol/.github/blob/abc/equal-footing.txt"})
+        self.assertTrue(asked[-1].endswith("?ref=abc"))
+
+    def test_what_is_refused(self):
+        for case in ({"login": "other"}, {"commits": b"[]"}, {"commits": None}, {"text": None}):
+            with self.assertRaises(ValueError):
+                claim.look_up("vol", self.github(**case)[0])
+        for name in ("unclaimed:thing", "a/b", "", "-x", "a?b"):
+            with self.assertRaises(ValueError):
+                claim.look_up(name, self.github(login=name)[0])
+
+    def test_the_file(self):
+        self.assertIsNone(claim.read("decline\n"))
+        self.assertEqual(claim.read("\r\npay-to: bc1 q\r\n"), "bc1 q")
+        for bad in ("", "pay-to:", "pay-to: ", "pay-to: a\npay-to: b", "decline\npay-to: a", "pay-to: \x1b[2J", "pay-to: \u0430",
+                    "pay-to: " + "a" * 201):
+            with self.assertRaises(ValueError):
+                claim.read(bad)
+
+    def test_a_redirect_is_never_followed(self):
+        class Moved(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(301 if self.path == "/moved" else 200)
+                self.send_header("Location", "/other")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Moved) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            with mock.patch.object(claim, "API", f"http://127.0.0.1:{server.server_port}"):
+                self.assertEqual(claim.fetch("/here"), b"")
+                with self.assertRaises(ValueError):
+                    claim.fetch("/moved")
+            server.shutdown()
 
 
 @unittest.skipUnless(shutil.which("cargo") and shutil.which("git"), "needs cargo and git")
