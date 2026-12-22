@@ -48,7 +48,11 @@ only on code you trust.** Run `cargo fetch` in the project first; the removal ch
     python footing.py inspect path/to/repo --name mine --budget 1000 --mine your-github-name
     python footing.py pay mine.anchor.json
 
-It counts what gets compiled on the computer you run it on, so Windows and Linux can give different answers.
+It counts what gets compiled on the computer you run it on, and that changes who is paid: a tool may need Microsoft's
+packages on Windows and other people's on Linux. If you ship for several systems, run `inspect` on each, and give `pay`
+all the files. Each system gets an equal part of the budget.
+
+    python footing.py pay linux/mine.anchor.json windows/mine.anchor.json
 
 `pay` prints one fingerprint (a root) and a total. Publish both in one public place, so everyone sees the same ones, and
 send each owner their own proof:

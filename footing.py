@@ -40,12 +40,17 @@ def run(cmd, cwd, **kw):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", **kw)
 
 
-def cargo_graph(repo):
-    """(edges, owner of each package, [(manifest path, name in that manifest, package)]) for this computer's platform."""
+def system_of(repo):
+    """The system rustc builds for here, such as x86_64-unknown-linux-gnu."""
     host = re.search(r"^host: (\S+)", run(["rustc", "-vV"], repo).stdout, re.M)
     if not host:
         raise ValueError("rustc did not say which platform this is")
-    r = run(["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", host.group(1)], repo)
+    return host.group(1)
+
+
+def cargo_graph(repo):
+    """(edges, owner of each package, [(manifest path, name in that manifest, package)]) for this computer's platform."""
+    r = run(["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", system_of(repo)], repo)
     if r.returncode:
         raise ValueError("cargo metadata failed: " + r.stderr.strip()[-300:])
     meta = json.loads(r.stdout)
@@ -250,14 +255,24 @@ def anchor_pays(a, now, full_after):
 
 
 def combine(anchors, now, full_after):
-    """{owner: {anchor: cents}} over all anchors, and {anchor: cents kept}."""
-    if len({a["name"] for a in anchors}) != len(anchors):
-        raise ValueError("two anchors have the same name")
-    total, kept = defaultdict(dict), {}
+    """{owner: {anchor: cents}} over all anchors, and {anchor: cents kept}.
+
+    Files with the same name are one anchor looked at on several systems. Each system gets an equal part of its budget."""
+    total, kept, files = defaultdict(dict), {}, defaultdict(dict)
     for a in anchors:
-        pay, kept[a["name"]] = anchor_pays(a, now, full_after)
-        for o, c in pay.items():
-            total[o][a["name"]] = c
+        system = a.get("system", "")
+        if system in files[a["name"]]:
+            raise ValueError(f"{a['name']} is there twice for the same system")
+        files[a["name"]][system] = a
+    for name, by in files.items():
+        if len({(a["budget"], a.get("commit"), tuple(sorted(a["mine"]))) for a in by.values()}) > 1:
+            raise ValueError(f"the files for {name} differ in budget, commit or --mine")
+        kept[name] = 0
+        for system, part in to_cents(next(iter(by.values()))["budget"], dict.fromkeys(by, 1)).items():
+            pay, k = anchor_pays({**by[system], "budget": part}, now, full_after)
+            kept[name] += k
+            for o, c in pay.items():
+                total[o][name] = total[o].get(name, 0) + c
     return dict(total), kept
 
 
@@ -366,7 +381,7 @@ def main(argv=None):
         needed = necessary(args.repo, lines)
         out = {"name": args.name, "budget": args.budget, "mine": args.mine, "owner": owner, "needed": needed,
                "edges": {k: sorted(v) for k, v in edges.items()}, "line_since": line_since, "locked_since": locked_since,
-               "owner_since": owner_since,
+               "owner_since": owner_since, "system": system_of(args.repo),
                "commit": run(["git", "rev-parse", "HEAD"], args.repo).stdout.strip()}
         path.write_text(json.dumps(out, indent=1), encoding="utf-8", newline="")
         print(f"wrote {path}")
@@ -376,15 +391,15 @@ def main(argv=None):
         anchors = [json.loads(Path(f).read_text("utf-8")) for f in args.anchors]
         total, kept = combine(anchors, dt.datetime(*args.on.timetuple()[:3], tzinfo=dt.UTC).timestamp(), args.full_after)
         rolled = {}
-        for x in anchors:
-            name = x["name"]
+        names = {x["name"]: x for x in anchors}
+        for name in names:
             mine = {o: v[name] for o, v in total.items() if name in v}
             rows = rows_of(name)
             rolled[name] = released(rows, args.on) if mine else 0
             for o, c in share_out(mine, rolled[name]).items():
                 total[o][name] = c
         for o in sorted(total, key=lambda o: (-sum(total[o].values()), o)):
-            print(f"{dollars(sum(total[o].values())):>10}  {o}  from {len(total[o])} of {len(anchors)} anchors")
+            print(f"{dollars(sum(total[o].values())):>10}  {o}  from {len(total[o])} of {len(names)} anchors")
         for name, c in kept.items():
             print(f"{dollars(c):>10}  kept by {name}")
             if rolled[name]:
@@ -392,12 +407,11 @@ def main(argv=None):
         for x in anchors:
             for p, v in sorted(x["needed"].items()):
                 if v is None:
-                    print(f"{'':12}{x['name']}: could not tell if {p} is needed, so its share is held")
+                    print(f"{'':12}{x['name']} {x.get('system', '')}: could not tell if {p} is needed, so its share is held")
                 elif v is False:
-                    print(f"{'':12}{x['name']}: {p} is not needed, so it has no share")
+                    print(f"{'':12}{x['name']} {x.get('system', '')}: {p} is not needed, so it has no share")
         print(f"{dollars(sum(sum(v.values()) for v in total.values()) + sum(kept.values())):>10}  total")
-        for x in anchors:
-            name = x["name"]
+        for name, x in names.items():
             out = payout(name, x.get("commit"), {o: v[name] for o, v in total.items() if name in v}, kept[name],
                          args.on.isoformat(), rolled[name])
             Path(f"{name}.payout.json").write_text(json.dumps(out, indent=1), encoding="utf-8", newline="")

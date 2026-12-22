@@ -128,6 +128,30 @@ class Many(unittest.TestCase):
         self.assertEqual(sum(sum(v.values()) for k, v in both.items() if k.startswith("sock")) + kept["eve"], 500)
 
 
+class Systems(unittest.TestCase):
+    """One project can depend on different people on Linux, Mac and Windows."""
+
+    def setUp(self):
+        self.linux = anchor(system="linux")
+        self.windows = anchor(system="windows", edges={APP: ["x", "y"], "x": ["win"], "y": ["win"]},
+                              owner={"x": "xo", "y": "yo", "win": "bigco"},
+                              locked_since={"x": OLD, "y": OLD, "win": OLD})
+
+    def test_each_system_gets_an_equal_part(self):
+        total, kept = a.combine([self.linux, self.windows], NOW, 180)
+        self.assertEqual(total, {"xo": {"one": 25000}, "yo": {"one": 25000}, "vol": {"one": 25000}, "bigco": {"one": 25000}})
+        self.assertEqual(kept, {"one": 0})
+
+    def test_the_same_result_on_two_systems_changes_nothing(self):
+        same = {**self.linux, "system": "mac"}
+        self.assertEqual(a.combine([self.linux, same], NOW, 180), a.combine([self.linux], NOW, 180))
+
+    def test_files_that_do_not_belong_together_are_refused(self):
+        for other in (self.linux, {**self.windows, "budget": 5}, {**self.windows, "commit": "b"}, {**self.windows, "mine": []}):
+            with self.assertRaises(ValueError):
+                a.combine([self.linux, other], NOW, 180)
+
+
 class NoSpecialPowers(unittest.TestCase):
     """A big anchor adds money and nothing else."""
 
