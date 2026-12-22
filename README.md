@@ -4,6 +4,8 @@
 
 Software is an upside-down pyramid, balanced on a few volunteers. We pay the people at the bottom.
 
+It grows like a network. Every project that joins pays the people it's built on.
+
 A buyer pays the app. The library under it, the small tool under that, and the volunteer holding up both get nothing.
 The market is working. The question is who it works for.
 
