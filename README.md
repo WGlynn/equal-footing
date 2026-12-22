@@ -23,9 +23,10 @@ Every anchor follows the same rules:
 
 1. **You only give away your own budget.** Nothing is minted, so anchoring yourself earns nothing.
 2. **A direct dependency counts only if the project stops compiling without it.** The tool removes each one from a copy
-   and tries.
-3. **New things start at nothing** and reach full weight after 180 days of staying in the project. What is held back
-   stays with the anchor. The 180 is a choice, not a measured number.
+   and tries. If it cannot tell, that dependency's share is held, not handed to the others.
+3. **New things start at nothing** and reach full weight after 180 days of staying in the project. That goes for
+   packages further down too, and a package that changes owner between inspections starts over. What is held back stays
+   with the anchor. The 180 is a choice, not a measured number.
 4. **The rest is split by Shapley value.** Each direct dependency counts the same to the app and works only if
    everything under it is there, so its worth is shared among all the owners it needs, weighted by rule 3.
 
@@ -39,36 +40,65 @@ only on code you trust.** Run `cargo fetch` in the project first; the removal ch
     python footing.py inspect path/to/repo --name mine --budget 1000 --mine your-github-name
     python footing.py pay mine.anchor.json
 
-`pay` prints one fingerprint (a root). Publish it, and send each owner their own proof:
+It counts what gets compiled on the computer you run it on, so Windows and Linux can give different answers.
+
+`pay` prints one fingerprint (a root) and a total. Publish both in one public place, so everyone sees the same ones, and
+send each owner their own proof:
 
     python footing.py proof mine.payout.json some-owner > proof.json
     python footing.py check proof.json ROOT
 
-The proof shows an owner their share and that all shares add up to the total, without showing anyone else's.
+The proof shows an owner that their amount was committed to under that root and total. Checking it reveals a few other
+amounts and subtotals, without names. It does not show that the other amounts are real, that the rules were followed, or
+that money was sent. For that, publish the `.anchor.json` file too, and anyone can redo the sum.
 
 ## First run
 
-Noesis, 2026-12-21, with a pretend $1,000. All 13 direct dependencies were needed, and an unused one planted as a test
-was caught. $556.61 would go to 17 owners. $443.39 was held back, because several dependencies are newer than 180 days.
+Noesis, with a pretend $1,000. All 13 direct dependencies were needed. As of 2026-12-21, $547.54 would go to 15 owners
+and $452.46 is held back, because many of the packages have been there for less than 180 days. If nothing changed for a
+year, nothing would be held back. The file is in this repository, so you can get the same amounts:
+
+    python footing.py pay examples/noesis.anchor.json --on 2026-12-21
+    python footing.py pay examples/noesis.anchor.json --on 2027-12-21
+
+The root will differ each time, because it includes fresh random salt.
 
 ## What gets past it
 
 - **Use is not worth.** Every direct dependency counts the same, however much or little it does.
 - **One pointless call makes a useless package needed.** The check finds dependencies nothing uses, not weak reasons.
 - **Patience.** A fake helper added inside a real dependency earns nothing at first and is paid in the end.
+- **Shape changes pay.** Splitting one library into two that are both needed doubles its slot. Copying dependencies into
+  your own library, instead of depending on them, moves their share to you.
 - **Several accounts.** One person can hold several GitHub names, or run several anchors.
 - **Owners are taken from the repository link a package gives for itself.** It may name an organisation, not the person
-  who does the work, or be wrong.
+  who does the work, or be wrong. Changing the links before
+  the first inspection is not caught.
 - **Dates come from the anchor's own git history,** which its owner could rewrite.
 - **Copied-in code is not credited.** Noesis carries a copy of a Nervos library, and its authors get nothing for it
-  here. Test tools and build tools are not counted either.
-- **A proof covers what the anchor committed to,** not that money was sent.
+  here. Test tools, build tools, and anything the project leaves out of its Cargo workspace are not counted either.
+  Noesis leaves out its on-chain programs, so `ckb-std` and `risc0-zkvm` get nothing.
 
 ## Others in this space
 
-[Drips](https://www.drips.network) and [thanks.dev](https://thanks.dev) already split money through dependencies, and
-they move real money. Trusted starting points against link rings and Shapley value are both established ideas. What
-this tries is their combination, with a removal check, proofs for each owner, and an anchor anyone can run.
+Most of the parts here are not new.
+
+- [Drips](https://www.drips.network/solutions/dependency-funding) passes money on from each project to its
+  dependencies, and [thanks.dev](https://thanks.dev) splits donations across a dependency tree. Canonical
+  [committed $120,000](https://ubuntu.com/blog/canonical-thanks-dev-giving-back-to-open-source-developers) through it.
+- [StackAid](https://github.com/stackaid/stackaid) also gave every direct dependency an equal slice, then passed up to
+  half of it down.
+- [Deep Funding](https://github.com/deepfunding/dependency-graph) weighs a dependency graph that starts from Ethereum.
+- [fundscan](https://github.com/MAcemek/fundscan) lists who to fund across four languages, and
+  [Upstream](https://github.com/PROSTLE/Upstream) pays for what an AI coding agent used.
+- [cargo-machete](https://github.com/bnjbvr/cargo-machete) and [cargo-udeps](https://github.com/est31/cargo-udeps) find
+  unused Rust dependencies.
+- [tea](https://nesbitt.io/2026/06/11/what-happened-to-tea.html) paid tokens for dependency links, and npm was flooded with
+  spam packages. That is why an anchor here can only give away its own money.
+
+What this tries is the combination: remove it and see, wait before paying, split by Shapley value, give each owner a
+proof, and let anyone be an anchor. We have not found another tool that does all of that, which does not mean there is
+none.
 
 ## Test
 

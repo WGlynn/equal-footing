@@ -1,7 +1,12 @@
 import copy
 import itertools
+import os
 import random
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import core as f
 import footing as a
@@ -16,7 +21,7 @@ def anchor(name="one", budget=100_000, **kw):
     base = {"name": name, "budget": budget, "mine": [name], "needed": {"x": True, "y": True},
             "edges": {APP: ["x", "y"], "x": ["base"], "y": ["base"]},
             "owner": {"x": "xo", "y": "yo", "base": "vol"},
-            "line_since": {"x": OLD, "y": OLD}, "locked_since": {"x": OLD, "y": OLD, "base": OLD}}
+            "line_since": {"x": OLD, "y": OLD}, "locked_since": {"x": OLD, "y": OLD, "base": OLD}, "owner_since": {}}
     base.update(kw)
     return copy.deepcopy(base)
 
@@ -33,9 +38,37 @@ class Rules(unittest.TestCase):
         x = anchor()
         x["edges"][APP].append("junk")
         x["owner"]["junk"], x["line_since"]["junk"], x["locked_since"]["junk"] = "eve", OLD, OLD
-        for verdict in (False, None):
-            x["needed"]["junk"] = verdict
-            self.assertEqual(pay(x), pay(anchor()))
+        x["needed"]["junk"] = False
+        self.assertEqual(pay(x), pay(anchor()))
+
+    def test_when_it_cannot_tell_the_share_is_held_and_not_given_to_others(self):
+        x = anchor()
+        x["needed"]["y"] = None
+        self.assertEqual(pay(x), ({"xo": 25000, "vol": 25000}, 50000))
+
+    def test_a_growing_helper_is_held_back_and_the_rest_stays_with_the_anchor(self):
+        for days, eve, kept in ((0, 0, 0), (90, 5000, 5000), (180, 16667, 0)):
+            x = anchor()
+            x["edges"]["x"].append("h")
+            x["owner"]["h"], x["locked_since"]["h"] = "eve", NOW - days * a.DAY
+            out, k = pay(x)
+            self.assertEqual((out.get("eve", 0), k), (eve, kept))
+
+    def test_when_everything_below_is_new_nothing_is_paid(self):
+        x = anchor()
+        x["locked_since"] = {}
+        self.assertEqual(pay(x), ({}, 100_000))
+
+    def test_age_cannot_be_borrowed_from_a_package_outside_the_slot(self):
+        x = anchor()
+        x["edges"]["x"].append("h")
+        x["owner"].update(h="eve", old_dev_only="eve")
+        x["locked_since"].update(h=NEW, old_dev_only=OLD)
+        self.assertNotIn("eve", pay(x)[0])
+
+    def test_a_package_that_changes_owner_starts_over(self):
+        x = anchor(owner_since={"x": NEW})
+        self.assertNotIn("xo", pay(x)[0])
 
     def test_a_new_needed_line_starts_at_nothing_and_grows(self):
         got = []
@@ -105,11 +138,18 @@ class NoSpecialPowers(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
-    def test_taking_out_one_line(self):
-        text = '[dependencies]\nhex = "1"\nhex-lit = "1"\n[dev-dependencies]\nhex = "1"\n'
-        self.assertEqual(a.without(text, "hex"), '[dependencies]\nhex-lit = "1"\n[dev-dependencies]\nhex = "1"\n')
-        self.assertIsNone(a.without(text, "serde"))
-        self.assertIsNone(a.without('[dependencies]\nx = { version = "1", features = [\n "a"] }\n', "x"))
+    def test_every_way_of_writing_an_entry_is_taken_out(self):
+        rest = '[package]\nname = "a"\n[dependencies]\nhex-lit = "1"\n[dev-dependencies]\nhex = "1"\n'
+        for entry in ('hex = "1"\n', '"hex" = "1"\n', "hex.workspace = true\n",
+                      'hex = { version = "1", features = [\n  "a", # ]\n  "b"\n] }\n'):
+            text = rest.replace("[dependencies]\n", "[dependencies]\n" + entry)
+            self.assertEqual(a.without(text, "hex"), rest, entry)
+            crlf = text.replace("\n", "\r\n")
+            self.assertEqual(a.without(crlf, "hex"), rest.replace("\n", "\r\n"), entry)
+        for table in ('[dependencies.hex]\nversion = "1"\n', "[target.'cfg(windows)'.dependencies.hex]\nversion = '1'\n"):
+            self.assertEqual(a.without(rest + table, "hex"), rest)
+        self.assertEqual(a.without("[target.'cfg(unix)'.dependencies]\nhex = '1'\n", "hex"), "[target.'cfg(unix)'.dependencies]\n")
+        self.assertIsNone(a.without(rest, "hex"))
 
     def test_leaving_and_coming_back_starts_over(self):
         self.assertEqual(a.kept_since([(1, {"a", "b"}), (2, {"a"}), (3, {"a", "b"})]), {"a": 1, "b": 3})
@@ -141,8 +181,7 @@ class Fair(unittest.TestCase):
                 self.assertAlmostEqual(quick[o], slow[o], places=9)
 
     def test_a_foundation_under_everything_gets_the_most(self):
-        edges = {f.APP: {"a", "b", "c"}, "a": {"base"}, "b": {"base"}, "c": {"base"}}
-        got = f.fair(f.needs(edges, {}))
+        got = f.fair({k: {k, "base"} for k in "abc"})
         self.assertAlmostEqual(got["base"], 1 / 2)
         self.assertAlmostEqual(got["a"], 1 / 6)
 
@@ -175,6 +214,9 @@ class Proof(unittest.TestCase):
 
 
 class Money(unittest.TestCase):
+    def test_huge_amounts_still_add_up(self):
+        self.assertEqual(sum(f.to_cents(10**17, {i: 1 / 7 for i in range(7)}).values()), 10**17)
+
     def test_amounts(self):
         self.assertEqual((f.cents("100"), f.cents("0.01")), (10000, 1))
         for bad in ("0", "-5", "1.005", "abc", "NaN", "Infinity"):
@@ -182,9 +224,10 @@ class Money(unittest.TestCase):
                 f.cents(bad)
 
     def test_owner_from_url(self):
-        for url in ("git+https://github.com/Foo/bar.git", "git@github.com:foo/bar.git"):
+        for url in ("git+https://github.com/Foo/bar.git", "git@github.com:foo/bar.git", "ssh://git@github.com/foo/bar"):
             self.assertEqual(f.github_repo(url), ("foo", "bar"))
-        for url in (None, "", "https://gitlab.com/foo/bar"):
+        for url in (None, "", "https://gitlab.com/foo/bar", "https://notgithub.com/foo/bar",
+                    "https://evil.com/https://github.com/foo/bar"):
             self.assertEqual(f.github_repo(url), (None, None), url)
 
     def test_a_payout_proves_each_share_and_the_part_kept(self):
@@ -193,6 +236,78 @@ class Money(unittest.TestCase):
             x = a.proof(out, o)
             self.assertEqual(x["cents"], c)
             self.assertTrue(f.check(x, out["root"], 1000))
+
+
+@unittest.skipUnless(shutil.which("cargo") and shutil.which("git"), "needs cargo and git")
+class RealProject(unittest.TestCase):
+    """A small project that writes its dependencies in the forms people really use. Local crates, so no network."""
+
+    def test_from_source_to_payout(self):
+        crates = ["plain", "table", "long", "renamed", "here", "elsewhere", "unused", "deep"]
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            def put(path, text):
+                Path(tmp, path).parent.mkdir(parents=True, exist_ok=True)
+                Path(tmp, path).write_text(text, encoding="utf-8", newline="")
+
+            def do(*cmd, **env):
+                r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, env={**os.environ, **env})
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+            for c in crates:
+                put(f"vendor/{c}/Cargo.toml", f'[package]\nname = "{c}"\nversion = "1.0.0"\nedition = "2021"\n'
+                    f'repository = "https://github.com/{c}-owner/{c}"\n[features]\nextra = []\n'
+                    + ('[dependencies]\ndeep = { path = "../deep" }\n' if c == "plain" else ""))
+                put(f"vendor/{c}/src/lib.rs", "pub fn f() {}\n")
+            manifest = """[package]
+name = "app"
+version = "1.0.0"
+edition = "2021"
+[workspace]
+exclude = ["vendor"]
+[dependencies]
+plain = { path = "vendor/plain" }
+long = { path = "vendor/long", features = [
+  "extra",
+] }
+alias = { package = "renamed", path = "vendor/renamed" }
+unused = { path = "vendor/unused" }
+[dependencies.table]
+path = "vendor/table"
+[target.'cfg(any(unix, windows))'.dependencies]
+here = { path = "vendor/here" }
+[target.'cfg(target_os = "none")'.dependencies]
+elsewhere = { path = "vendor/elsewhere" }
+"""
+            put("Cargo.toml", manifest)
+            put("src/lib.rs", "pub fn g() { plain::f(); long::f(); alias::f(); table::f(); here::f(); }\n")
+            put(".gitignore", "target\n")
+            do("cargo", "generate-lockfile", "--offline")
+            do("git", "init", "-q")
+
+            def commit(day):
+                do("git", "add", "-A")
+                do("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                   "-c", "core.hooksPath=none", "commit", "-q", "--allow-empty", "-m", "x",
+                   GIT_COMMITTER_DATE=f"@{day * a.DAY} +0000")
+
+            commit(100)
+            put("Cargo.toml", "this is [not toml")
+            commit(200)
+            put("Cargo.toml", manifest)
+            commit(300)
+            edges, owner, lines = a.cargo_graph(tmp)
+            self.assertNotIn("elsewhere", edges[APP])
+            self.assertIn(("Cargo.toml", "alias", "renamed"), lines)
+            needed = a.necessary(tmp, lines, say=lambda *x, **k: None)
+            self.assertEqual(needed, {"plain": True, "long": True, "renamed": True, "table": True, "here": True,
+                                      "unused": False})
+            line_since, locked_since = a.git_history(tmp)
+            self.assertEqual({p: line_since[p] // a.DAY for p in needed}, dict.fromkeys(needed, 100))
+            out, kept = a.anchor_pays(
+                {"budget": 100_000, "mine": [], "edges": edges, "owner": owner, "needed": needed, "owner_since": {},
+                 "line_since": line_since, "locked_since": locked_since}, 1000 * a.DAY, 180)
+            self.assertEqual((out, kept), ({"plain-owner": 10000, "deep-owner": 10000, "long-owner": 20000,
+                                            "renamed-owner": 20000, "table-owner": 20000, "here-owner": 20000}, 0))
 
 
 if __name__ == "__main__":

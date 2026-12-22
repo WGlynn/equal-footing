@@ -4,10 +4,12 @@ import json
 import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 APP = "(app)"
 OWNER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
-GITHUB = re.compile(r"(?:github\.com[/:]|^github:|^)([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)")
+GITHUB = re.compile(r"(?:^(?:git\+)?(?:https?|git|ssh)://(?:[^/@]*@)?(?:www\.)?github\.com[/:]|^git@github\.com:)"
+                    r"([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)")
 
 
 def cents(text):
@@ -33,22 +35,6 @@ def github_repo(url):
     return m.group(1).lower(), re.sub(r"\.git$", "", m.group(2))
 
 
-def needs(edges, owner):
-    """{direct dependency: every owner it needs in order to work}, itself included, the app's own packages left out."""
-    out = {}
-    for first in edges.get(APP, ()):
-        seen, todo = {first}, [first]
-        while todo:
-            for b in edges.get(todo.pop(), ()):
-                if b not in seen and b != APP:
-                    seen.add(b)
-                    todo.append(b)
-        who = {owner.get(p, p) for p in seen} - {APP}
-        if who:
-            out[first] = who
-    return out
-
-
 def fair(needed, worth=None, hardness=None):
     """Weighted Shapley shares, exact. Shares add up to 1.
 
@@ -71,8 +57,9 @@ def fair(needed, worth=None, hardness=None):
 
 def to_cents(total, shares):
     """Whole cents that add up exactly. Leftover cents go to the largest remainders, ties by name."""
-    whole = sum(shares.values())
-    raw = {k: total * v / whole for k, v in shares.items()}
+    exact = {k: Fraction(v) for k, v in shares.items()}
+    whole = sum(exact.values())
+    raw = {k: total * v / whole for k, v in exact.items()}
     out = {k: int(v) for k, v in raw.items()}
     for k in sorted(raw, key=lambda k: (out[k] - raw[k], k))[: total - sum(out.values())]:
         out[k] += 1
@@ -107,7 +94,9 @@ def path_for(levels, i):
 
 
 def check(proof, root, total):
-    """True if this owner and amount are inside the published root, and the amounts add up to the published total."""
+    """True if this owner and amount were committed to under this root and total.
+
+    It does not show that the other amounts are real, or that the rules were followed."""
     def whole(n):
         return type(n) is int and n >= 0
     if not whole(proof["cents"]):

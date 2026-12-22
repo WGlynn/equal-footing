@@ -8,26 +8,28 @@
 
 An anchor is a project that puts its own money behind what it runs on. Every anchor goes through the same rules.
   1. An anchor only gives away its own budget. Nothing is minted, so anchoring yourself earns nothing.
-  2. A direct dependency counts only if the project stops compiling without it.
+  2. A direct dependency counts only if the project stops compiling without it. If the tool cannot tell, its share is held.
   3. Anything new starts at nothing and reaches full weight after --full-after days of staying in the project.
   4. Shapley splits each dependency's worth among the owners it needs, weighted by rule 3."""
 import argparse
+import datetime as dt
 import json
+import random
 import re
 import secrets
 import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import tomllib
 from collections import defaultdict
 from io import BytesIO
 from pathlib import Path
 
-from core import APP, cents, check, dollars, fair, github_repo, leaf, needs, path_for, to_cents, tree
+from core import APP, cents, check, dollars, fair, github_repo, leaf, path_for, to_cents, tree
 
 DAY = 86400
+KEPT = "(kept)"
 
 
 # ============ Reading a Rust project ============
@@ -37,8 +39,11 @@ def run(cmd, cwd, **kw):
 
 
 def cargo_graph(repo):
-    """(edges, owner of each package, [(manifest path, package)] for each direct dependency)."""
-    r = run(["cargo", "metadata", "--format-version", "1", "--locked"], repo)
+    """(edges, owner of each package, [(manifest path, name in that manifest, package)]) for this computer's platform."""
+    host = re.search(r"^host: (\S+)", run(["rustc", "-vV"], repo).stdout, re.M)
+    if not host:
+        raise ValueError("rustc did not say which platform this is")
+    r = run(["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", host.group(1)], repo)
     if r.returncode:
         raise ValueError("cargo metadata failed: " + r.stderr.strip()[-300:])
     meta = json.loads(r.stdout)
@@ -48,40 +53,61 @@ def cargo_graph(repo):
     def name(i):
         return APP if i in own else packages[i]["name"]
 
-    edges, lines = defaultdict(set), []
+    edges, lines = defaultdict(set), set()
     for node in meta["resolve"]["nodes"]:
         for d in node["deps"]:
-            if any(k["kind"] is None for k in d["dep_kinds"]) and name(node["id"]) != name(d["pkg"]):
-                edges[name(node["id"])].add(name(d["pkg"]))
-                if node["id"] in own:
-                    path = Path(packages[node["id"]]["manifest_path"]).relative_to(base).as_posix()
-                    lines.append((path, name(d["pkg"])))
-    owner = {p["name"]: github_repo(p.get("repository"))[0] or f"unclaimed:{p['name']}"
-             for i, p in packages.items() if i not in own}
+            if not any(k["kind"] is None for k in d["dep_kinds"]) or name(node["id"]) == name(d["pkg"]):
+                continue
+            edges[name(node["id"])].add(name(d["pkg"]))
+            if node["id"] in own:
+                me, real = packages[node["id"]], name(d["pkg"])
+                path = Path(me["manifest_path"]).relative_to(base).as_posix()
+                for x in me["dependencies"]:
+                    if x["kind"] is None and x["name"] == real:
+                        lines.add((path, x["rename"] or real, real))
+    owner = {}
+    for i, p in packages.items():
+        if i not in own:
+            owner[p["name"]] = github_repo(p.get("repository"))[0] or github_repo(p.get("homepage"))[0] \
+                or f"unclaimed:{p['name'].lower()}"
     return dict(edges), owner, sorted(lines)
 
 
-def without(text, package):
-    """The manifest with the package's one line taken out of [dependencies]. None if it is not a single line there."""
-    out, inside, cut = [], False, 0
-    for line in text.splitlines(keepends=True):
-        if line.startswith("["):
-            inside = line.strip() == "[dependencies]"
-        if inside and re.match(rf'"?{re.escape(package)}"?\s*(=|\.workspace)', line):
-            cut += 1
+DEPS = re.compile(r"""^\[(?:target\..+\.)?dependencies(?:\.["']?([\w-]+)["']?)?\]\s*(?:#.*)?$""")
+
+
+def without(text, key):
+    """The manifest with every [dependencies] entry called `key` taken out, or None if there is none.
+
+    Reads one-line and many-line entries, [dependencies.key] tables, and the same under [target...]."""
+    rows, out, i, inside, skipping, cut = text.splitlines(keepends=True), [], 0, False, False, 0
+    entry = re.compile(rf"""^\s*["']?{re.escape(key)}["']?\s*[=.]""")
+    while i < len(rows):
+        row = rows[i]
+        if row.lstrip().startswith("["):
+            m = DEPS.match(row.strip())
+            inside, skipping = bool(m and not m.group(1)), bool(m and m.group(1) == key)
+            cut += skipping
+        if inside and entry.match(row):
+            end = i + 1
+            while end <= len(rows):  # an entry is as many rows as it takes to be valid TOML
+                try:
+                    tomllib.loads("".join(rows[i:end]))
+                    break
+                except tomllib.TOMLDecodeError:
+                    end += 1
+            else:
+                return None
+            i, cut = end, cut + 1
             continue
-        out.append(line)
-    try:
-        tomllib.loads("".join(out))
-    except tomllib.TOMLDecodeError:
-        return None
-    return "".join(out) if cut == 1 else None
+        if not skipping:
+            out.append(row)
+        i += 1
+    return "".join(out) if cut else None
 
 
-def necessary(repo, lines, extra=None, say=print):
-    """{package: True needed, False not needed, None could not tell}, by removing each line from a copy.
-
-    `extra` = (manifest, line) plants a line, as a control."""
+def necessary(repo, lines, say=print):
+    """{package: True needed, False not needed, None could not tell}, by taking each entry out of a copy."""
     tar = subprocess.run(["git", "archive", "HEAD"], cwd=repo, capture_output=True, check=True).stdout
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         with tarfile.open(fileobj=BytesIO(tar)) as t:
@@ -91,29 +117,23 @@ def necessary(repo, lines, extra=None, say=print):
             r = run(["cargo", "check", "--workspace", "--offline", "--quiet"], tmp)
             return True if r.returncode == 0 else False if "could not compile" in r.stderr else None
 
-        if extra:
-            m = Path(tmp, extra[0])
-            m.write_text(m.read_text("utf-8").replace("[dependencies]\n", f"[dependencies]\n{extra[1]}\n", 1),
-                         encoding="utf-8", newline="")
         if builds() is not True:
             raise ValueError("the untouched copy does not build, so removals would prove nothing")
-        out = {}
-        for path, package in lines:
-            m, start = Path(tmp, path), time.time()
-            before = m.read_text("utf-8")
-            after = without(before, package)
+        found = defaultdict(list)
+        for path, key, package in lines:
+            m = Path(tmp, path)
+            before = m.read_bytes()
+            after = without(before.decode("utf-8"), key)
             result = None
             if after is not None:
-                m.write_text(after, encoding="utf-8", newline="")
+                m.write_bytes(after.encode("utf-8"))
                 ok = builds()
                 result = None if ok is None else not ok
-                m.write_text(before, encoding="utf-8", newline="")
-            say(f"  {package:24} {path:32} {({True: 'needed', False: 'NOT NEEDED', None: 'could not tell'})[result]}"
-                f"  {time.time() - start:.0f}s", flush=True)
-            old = out.get(package)
-            out[package] = True if True in (old, result) else None if None in (result, old if package in out else result) \
-                else False
-        return out
+                m.write_bytes(before)
+            say(f"  {package:24} {path:40} {({True: 'needed', False: 'NOT NEEDED', None: 'could not tell'})[result]}",
+                flush=True)
+            found[package].append(result)
+        return {p: True if True in v else None if None in v else False for p, v in found.items()}
 
 
 def kept_since(history):
@@ -135,13 +155,22 @@ def git_history(repo):
     seen, lines, locked = {}, [], []
 
     def names(sha, lock):
+        """Package names in one file, or None if it is not valid TOML."""
         if sha not in seen:
             try:
                 data = tomllib.loads(git("cat-file", "blob", sha))
+                if lock:
+                    seen[sha] = {p["name"] for p in data.get("package", [])}
+                else:
+                    tables = [data, *data.get("target", {}).values()]
+                    seen[sha] = {v.get("package", k) if isinstance(v, dict) else k
+                                 for t in tables for k, v in t.get("dependencies", {}).items()}
             except tomllib.TOMLDecodeError:
-                data = {}
-            seen[sha] = {p["name"] for p in data.get("package", [])} if lock else set(data.get("dependencies", {}))
+                seen[sha] = None
         return seen[sha]
+
+    if git("rev-parse", "--is-shallow-repository").strip() != "false":
+        raise ValueError("this is a shallow clone, so ages would be wrong; run git fetch --unshallow")
 
     log = git("log", "--reverse", "--first-parent", "--format=%H %ct", "--", "*Cargo.toml", "*Cargo.lock")
     for row in log.split("\n"):
@@ -150,7 +179,9 @@ def git_history(repo):
         commit, when = row.split()
         files = [x.split(None, 3) for x in git("ls-tree", "-r", commit).splitlines() if x.endswith(("Cargo.toml", "Cargo.lock"))]
         for out, end in ((lines, "Cargo.toml"), (locked, "Cargo.lock")):
-            out.append((int(when), set().union(*(names(f[2], end == "Cargo.lock") for f in files if f[3].endswith(end)))))
+            sets = [names(f[2], end == "Cargo.lock") for f in files if f[3].endswith(end)]
+            if None not in sets:  # a broken file says nothing about what the project used
+                out.append((int(when), set().union(*sets)))
     return kept_since(lines), kept_since(locked)
 
 
@@ -161,26 +192,42 @@ def ramp(since, now, full_after):
     return min(1.0, max(0.0, (now - since) / (full_after * DAY)))
 
 
+def reach(edges, first):
+    """Every package `first` needs, itself included."""
+    seen, todo = {first}, [first]
+    while todo:
+        for b in edges.get(todo.pop(), ()):
+            if b not in seen and b != APP:
+                seen.add(b)
+                todo.append(b)
+    return seen
+
+
 def anchor_pays(a, now, full_after):
-    """(cents per owner, cents the anchor keeps) for one anchor. Same rules for every anchor."""
-    owner, mine = a["owner"], {m.lower() for m in a["mine"]}
-    edges = {k: set(v) for k, v in a["edges"].items()}
-    edges[APP] = {p for p in edges.get(APP, ()) if a["needed"].get(p) is True}
-    owner = {p: APP if o in mine else o for p, o in owner.items()}
-    needed = needs(edges, owner)
-    if not needed:
-        return {}, a["budget"]
-    hard = defaultdict(float)
-    for p, o in owner.items():
-        hard[o] = max(hard[o], ramp(a["locked_since"].get(p, now), now, full_after), 1e-9)
-    shares, worth = defaultdict(float), 1 / len(needed)
-    for p, who in needed.items():
-        slow = ramp(a["line_since"].get(p, now), now, full_after)
-        for o, v in fair({p: who}, hardness=hard).items():
-            shares[o] += worth * slow * v
-    shares["(kept)"] = max(0.0, 1 - sum(shares.values()))
+    """(cents per owner, cents the anchor keeps) for one anchor. Same rules for every anchor.
+
+    Each direct dependency has an equal slot. Inside it, owners split by age; then each share is also cut down by age,
+    and what is cut stays with the anchor. An owner's age is that of their oldest package inside the same slot."""
+    mine, shares = {m.lower() for m in a["mine"]}, defaultdict(float)
+    slots = {}
+    for p in a["edges"].get(APP, ()):
+        packages = {q for q in reach(a["edges"], p) if a["owner"][q] not in mine}
+        if packages and a["needed"].get(p) is not False:
+            slots[p] = packages
+    for p, packages in slots.items():
+        if a["needed"].get(p) is not True:
+            continue
+        line, age = ramp(a["line_since"].get(p, now), now, full_after), defaultdict(float)
+        for q in packages:
+            since = max(a["locked_since"].get(q, now), a["owner_since"].get(q, 0))
+            age[a["owner"][q]] = max(age[a["owner"][q]], ramp(since, now, full_after))
+        age = {o: v for o, v in age.items() if v > 0}
+        if age:
+            for o, v in fair({p: set(age)}, hardness=age).items():
+                shares[o] += v * min(line, age[o]) / len(slots)
+    shares[KEPT] = max(0.0, 1 - sum(shares.values()))
     pay = to_cents(a["budget"], shares)
-    kept = pay.pop("(kept)")
+    kept = pay.pop(KEPT)
     return {k: v for k, v in pay.items() if v}, kept
 
 
@@ -197,14 +244,15 @@ def combine(anchors, now, full_after):
 
 
 def payout(name, commit, pay, kept):
-    """What an anchor publishes: only `root`, `total` and `commit`. The rows stay private; each owner gets their own proof."""
-    rows = [[o, c, secrets.token_hex(16)] for o, c in sorted({**pay, "(kept)": kept}.items())]
+    """The rows in random order, so a proof's neighbour cannot be guessed from the alphabet, and the root over them."""
+    rows = [[o, c, secrets.token_hex(16)] for o, c in {**pay, KEPT: kept}.items()]
+    random.SystemRandom().shuffle(rows)
     root, total = tree([(leaf(*x), x[1]) for x in rows])[-1][0]
     return {"anchor": name, "commit": commit, "root": root, "total": total, "rows": rows}
 
 
 def proof(out, owner):
-    i = next((i for i, x in enumerate(out["rows"]) if x[0] == owner.lower()), None)
+    i = next((i for i, x in enumerate(out["rows"]) if x[0].lower() == owner.lower()), None)
     if i is None:
         raise ValueError(f"{owner} is not in this payout")
     name, amount, salt = out["rows"][i]
@@ -224,7 +272,8 @@ def main(argv=None):
     a.add_argument("--mine", action="append", default=[], help="your own GitHub owner names; they are never paid")
     a = s.add_parser("pay")
     a.add_argument("anchors", nargs="+")
-    a.add_argument("--full-after", type=int, default=180, help="days until a new line has full weight (default 180)")
+    a.add_argument("--full-after", type=int, default=180, help="days until something new has full weight (default 180)")
+    a.add_argument("--on", type=dt.date.fromisoformat, default=dt.date.today(), help="ages as of YYYY-MM-DD (default today)")
     a = s.add_parser("proof")
     a.add_argument("payout")
     a.add_argument("owner")
@@ -245,23 +294,34 @@ def main(argv=None):
             raise ValueError("the name may hold letters, digits, - and _")
         edges, owner, lines = cargo_graph(args.repo)
         line_since, locked_since = git_history(args.repo)
-        print(f"{len(lines)} direct lines; removing each one from a copy:", flush=True)
+        path = Path(f"{args.name}.anchor.json")
+        old = json.loads(path.read_text("utf-8")) if path.exists() else None
+        today = int(dt.datetime.now().timestamp())
+        owner_since = {p: old["owner_since"].get(p, 0) if old["owner"].get(p, o) == o else today
+                       for p, o in owner.items()} if old else {}
+        print(f"{len(lines)} direct entries; taking each one out of a copy:", flush=True)
         needed = necessary(args.repo, lines)
         out = {"name": args.name, "budget": args.budget, "mine": args.mine, "owner": owner, "needed": needed,
                "edges": {k: sorted(v) for k, v in edges.items()}, "line_since": line_since, "locked_since": locked_since,
+               "owner_since": owner_since,
                "commit": run(["git", "rev-parse", "HEAD"], args.repo).stdout.strip()}
-        path = Path(f"{args.name}.anchor.json")
         path.write_text(json.dumps(out, indent=1), encoding="utf-8", newline="")
         print(f"wrote {path}")
     else:
         if args.full_after < 1:
             raise ValueError("--full-after must be at least 1 day")
         anchors = [json.loads(Path(f).read_text("utf-8")) for f in args.anchors]
-        total, kept = combine(anchors, time.time(), args.full_after)
+        total, kept = combine(anchors, dt.datetime(*args.on.timetuple()[:3], tzinfo=dt.UTC).timestamp(), args.full_after)
         for o in sorted(total, key=lambda o: (-sum(total[o].values()), o)):
             print(f"{dollars(sum(total[o].values())):>10}  {o}  from {len(total[o])} of {len(anchors)} anchors")
         for name, c in kept.items():
-            print(f"{dollars(c):>10}  kept by {name} (new lines have not reached full weight)")
+            print(f"{dollars(c):>10}  kept by {name}")
+        for x in anchors:
+            for p, v in sorted(x["needed"].items()):
+                if v is None:
+                    print(f"{'':12}{x['name']}: could not tell if {p} is needed, so its share is held")
+                elif v is False:
+                    print(f"{'':12}{x['name']}: {p} is not needed, so it has no share")
         print(f"{dollars(sum(sum(v.values()) for v in total.values()) + sum(kept.values())):>10}  total")
         for x in anchors:
             name = x["name"]

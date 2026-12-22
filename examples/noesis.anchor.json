@@ -1,0 +1,430 @@
+{
+ "name": "noesis",
+ "budget": 100000,
+ "mine": [
+  "wglynn"
+ ],
+ "owner": {
+  "aead": "rustcrypto",
+  "aes": "rustcrypto",
+  "aes-gcm": "rustcrypto",
+  "base64ct": "rustcrypto",
+  "blake2b-ref": "jjyr",
+  "block-buffer": "rustcrypto",
+  "byteorder": "burntsushi",
+  "bytes": "tokio-rs",
+  "cc": "rust-lang",
+  "cfg-if": "rust-lang",
+  "cipher": "rustcrypto",
+  "ckb-vm": "nervosnetwork",
+  "ckb-vm-definitions": "nervosnetwork",
+  "const-oid": "rustcrypto",
+  "convert_case": "rutrum",
+  "cpufeatures": "rustcrypto",
+  "crunchy": "eira-fransham",
+  "crypto-common": "rustcrypto",
+  "ctr": "rustcrypto",
+  "curve25519-dalek": "dalek-cryptography",
+  "curve25519-dalek-derive": "dalek-cryptography",
+  "der": "rustcrypto",
+  "derive_more": "jeltef",
+  "digest": "rustcrypto",
+  "ed25519": "rustcrypto",
+  "ed25519-dalek": "dalek-cryptography",
+  "find-msvc-tools": "rust-lang",
+  "generic-array": "fizyk20",
+  "getrandom": "rust-random",
+  "ghash": "rustcrypto",
+  "goblin": "m4b",
+  "hex": "kokakiwi",
+  "hmac": "rustcrypto",
+  "inout": "rustcrypto",
+  "itoa": "dtolnay",
+  "log": "rust-lang",
+  "memchr": "burntsushi",
+  "opaque-debug": "rustcrypto",
+  "paste": "dtolnay",
+  "pbkdf2": "rustcrypto",
+  "pkcs8": "rustcrypto",
+  "plain": "randomites",
+  "polyval": "rustcrypto",
+  "ppv-lite86": "cryptocorrosion",
+  "proc-macro2": "dtolnay",
+  "quote": "dtolnay",
+  "rand": "rust-random",
+  "rand_chacha": "rust-random",
+  "rand_core": "rust-random",
+  "rustc_version": "djc",
+  "scroll": "m4b",
+  "scroll_derive": "m4b",
+  "semver": "dtolnay",
+  "serde": "serde-rs",
+  "serde_core": "serde-rs",
+  "serde_derive": "serde-rs",
+  "serde_json": "serde-rs",
+  "sha2": "rustcrypto",
+  "shlex": "comex",
+  "signature": "rustcrypto",
+  "spki": "rustcrypto",
+  "subtle": "dalek-cryptography",
+  "syn": "dtolnay",
+  "tiny-keccak": "debris",
+  "tinyvec": "lokathor",
+  "typenum": "paholg",
+  "unicode-ident": "dtolnay",
+  "unicode-normalization": "unicode-rs",
+  "universal-hash": "rustcrypto",
+  "version_check": "sergiobenitez",
+  "zerocopy": "google",
+  "zeroize": "rustcrypto",
+  "zmij": "dtolnay"
+ },
+ "needed": {
+  "ed25519-dalek": true,
+  "hex": true,
+  "serde": true,
+  "serde_json": true,
+  "sha2": true,
+  "unicode-normalization": true,
+  "aes-gcm": true,
+  "blake2b-ref": true,
+  "getrandom": true,
+  "pbkdf2": true,
+  "tiny-keccak": true,
+  "zeroize": true,
+  "cfg-if": true
+ },
+ "edges": {
+  "aead": [
+   "crypto-common",
+   "generic-array"
+  ],
+  "aes": [
+   "cfg-if",
+   "cipher",
+   "cpufeatures"
+  ],
+  "aes-gcm": [
+   "aead",
+   "aes",
+   "cipher",
+   "ctr",
+   "ghash",
+   "subtle"
+  ],
+  "block-buffer": [
+   "generic-array"
+  ],
+  "cc": [
+   "find-msvc-tools",
+   "shlex"
+  ],
+  "cipher": [
+   "crypto-common",
+   "inout"
+  ],
+  "ckb-vm": [
+   "byteorder",
+   "bytes",
+   "ckb-vm-definitions",
+   "derive_more",
+   "goblin",
+   "rand",
+   "scroll",
+   "serde"
+  ],
+  "ckb-vm-definitions": [
+   "paste"
+  ],
+  "crypto-common": [
+   "generic-array",
+   "typenum"
+  ],
+  "ctr": [
+   "cipher"
+  ],
+  "curve25519-dalek": [
+   "cfg-if",
+   "cpufeatures",
+   "curve25519-dalek-derive",
+   "digest",
+   "subtle",
+   "zeroize"
+  ],
+  "curve25519-dalek-derive": [
+   "proc-macro2",
+   "quote",
+   "syn"
+  ],
+  "der": [
+   "const-oid",
+   "zeroize"
+  ],
+  "derive_more": [
+   "convert_case",
+   "proc-macro2",
+   "quote",
+   "syn"
+  ],
+  "digest": [
+   "block-buffer",
+   "crypto-common",
+   "subtle"
+  ],
+  "ed25519": [
+   "pkcs8",
+   "signature"
+  ],
+  "ed25519-dalek": [
+   "curve25519-dalek",
+   "ed25519",
+   "serde",
+   "sha2",
+   "subtle",
+   "zeroize"
+  ],
+  "generic-array": [
+   "typenum"
+  ],
+  "getrandom": [
+   "cfg-if"
+  ],
+  "ghash": [
+   "opaque-debug",
+   "polyval"
+  ],
+  "goblin": [
+   "log",
+   "plain",
+   "scroll"
+  ],
+  "hmac": [
+   "digest"
+  ],
+  "inout": [
+   "generic-array"
+  ],
+  "(app)": [
+   "aes-gcm",
+   "blake2b-ref",
+   "cfg-if",
+   "ed25519-dalek",
+   "getrandom",
+   "hex",
+   "pbkdf2",
+   "serde",
+   "serde_json",
+   "sha2",
+   "tiny-keccak",
+   "unicode-normalization",
+   "zeroize"
+  ],
+  "pbkdf2": [
+   "digest",
+   "hmac"
+  ],
+  "pkcs8": [
+   "der",
+   "spki"
+  ],
+  "polyval": [
+   "cfg-if",
+   "cpufeatures",
+   "opaque-debug",
+   "universal-hash"
+  ],
+  "ppv-lite86": [
+   "zerocopy"
+  ],
+  "proc-macro2": [
+   "unicode-ident"
+  ],
+  "quote": [
+   "proc-macro2"
+  ],
+  "rand": [
+   "getrandom",
+   "rand_chacha",
+   "rand_core"
+  ],
+  "rand_chacha": [
+   "ppv-lite86",
+   "rand_core"
+  ],
+  "rand_core": [
+   "getrandom"
+  ],
+  "rustc_version": [
+   "semver"
+  ],
+  "scroll": [
+   "scroll_derive"
+  ],
+  "scroll_derive": [
+   "proc-macro2",
+   "quote",
+   "syn"
+  ],
+  "serde": [
+   "serde_core",
+   "serde_derive"
+  ],
+  "serde_derive": [
+   "proc-macro2",
+   "quote",
+   "syn"
+  ],
+  "serde_json": [
+   "itoa",
+   "memchr",
+   "serde_core",
+   "zmij"
+  ],
+  "sha2": [
+   "cfg-if",
+   "cpufeatures",
+   "digest"
+  ],
+  "signature": [
+   "rand_core"
+  ],
+  "spki": [
+   "base64ct",
+   "der"
+  ],
+  "syn": [
+   "proc-macro2",
+   "quote",
+   "unicode-ident"
+  ],
+  "tiny-keccak": [
+   "crunchy"
+  ],
+  "unicode-normalization": [
+   "tinyvec"
+  ],
+  "universal-hash": [
+   "crypto-common",
+   "subtle"
+  ]
+ },
+ "line_since": {
+  "aes-gcm": 1795003111,
+  "zk-finalize-methods": 1782947261,
+  "ckb-std": 1781307379,
+  "zeroize": 1795003111,
+  "serde": 1783128209,
+  "pbkdf2": 1795003111,
+  "sha2": 1783933481,
+  "tiny-keccak": 1783128209,
+  "serde_json": 1783128209,
+  "getrandom": 1795003111,
+  "hex": 1793572597,
+  "risc0-zkvm": 1782947261,
+  "noesis-core": 1781311473,
+  "sparse-merkle-tree": 1783873785,
+  "ed25519-dalek": 1793572597,
+  "cfg-if": 1783873785,
+  "unicode-normalization": 1793572597,
+  "blake2b-ref": 1781310458,
+  "zk-score-methods": 1783933481
+ },
+ "locked_since": {
+  "crunchy": 1783128209,
+  "universal-hash": 1795003111,
+  "const-oid": 1793572597,
+  "aes": 1795003111,
+  "syn": 1781306743,
+  "tinyvec": 1793572597,
+  "rand_hc": 1781306743,
+  "quote": 1781306743,
+  "zerocopy-derive": 1781306743,
+  "ckb-std": 1781307379,
+  "serde_core": 1781306743,
+  "itoa": 1783128209,
+  "sha2": 1783933481,
+  "paste": 1781306743,
+  "hex": 1793572597,
+  "ckb-gen-types": 1781307379,
+  "hmac": 1795003111,
+  "rand_core": 1781306743,
+  "pkcs8": 1793572597,
+  "cfg-if": 1781306743,
+  "ed25519-dalek": 1793572597,
+  "opaque-debug": 1795003111,
+  "log": 1781306743,
+  "bytes": 1781306743,
+  "unicode-normalization": 1793572597,
+  "rand_chacha": 1781306743,
+  "blake2b-ref": 1781310458,
+  "subtle": 1793572597,
+  "base64ct": 1793572597,
+  "byteorder": 1781306743,
+  "cc": 1781306743,
+  "serde_derive": 1781306743,
+  "shlex": 1781306743,
+  "version_check": 1783933481,
+  "fiat-crypto": 1793572597,
+  "pbkdf2": 1795003111,
+  "locksig-typescript": 1782226685,
+  "cpufeatures": 1783933481,
+  "tiny-keccak": 1783128209,
+  "crypto-common": 1783933481,
+  "curve25519-dalek-derive": 1793572597,
+  "block-buffer": 1783933481,
+  "scroll_derive": 1781306743,
+  "signature": 1793572597,
+  "rand": 1781306743,
+  "noesis-core": 1781311473,
+  "commit-order-typescript": 1781404651,
+  "ckb-vm": 1781306743,
+  "unicode-ident": 1781306743,
+  "sage-receipts": 1793572597,
+  "generic-array": 1783933481,
+  "goblin": 1781306743,
+  "finalization-typescript": 1781400247,
+  "inout": 1795003111,
+  "aes-gcm": 1795003111,
+  "memchr": 1783128209,
+  "ghash": 1795003111,
+  "libc": 1781306743,
+  "gcd": 1781307379,
+  "ctr": 1795003111,
+  "zeroize": 1793572597,
+  "curve25519-dalek": 1793572597,
+  "aead": 1795003111,
+  "zk-score-parity": 1783933481,
+  "find-msvc-tools": 1781306743,
+  "typenum": 1783933481,
+  "cipher": 1795003111,
+  "getrandom": 1781306743,
+  "serde_json": 1783128209,
+  "ckb-vm-definitions": 1781306743,
+  "ppv-lite86": 1781306743,
+  "zk-finalize-parity": 1782947261,
+  "wasi": 1781306743,
+  "convert_case": 1781306743,
+  "plain": 1781306743,
+  "spki": 1793572597,
+  "proc-macro2": 1781306743,
+  "noesis": 1781217632,
+  "semver": 1781306743,
+  "zmij": 1783128209,
+  "der": 1793572597,
+  "index-typescript": 1784111826,
+  "scroll": 1781306743,
+  "serde": 1781306743,
+  "digest": 1783933481,
+  "ed25519": 1793572597,
+  "pom-typescript": 1781307379,
+  "zerocopy": 1781306743,
+  "derive_more": 1781306743,
+  "buddy-alloc": 1781307379,
+  "polyval": 1795003111,
+  "sparse-merkle-tree": 1783873785,
+  "rustc_version": 1781306743,
+  "molecule": 1781307379
+ },
+ "owner_since": {},
+ "commit": "7cf3f2f1ec218db97b03f4d2fe1001ae0dd47a43"
+}
